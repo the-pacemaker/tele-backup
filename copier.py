@@ -742,19 +742,25 @@ def pick_thumb(m):
     return thumbs[-1] if thumbs else None
 
 
-async def download_thumb(m):
+async def download_thumb(holder, refresh=None):
     """Download the file's own thumbnail. A missing thumbnail never blocks the copy."""
-    if not m.document:
+    if not holder[0].document or pick_thumb(holder[0]) is None:
         return None
-    t = pick_thumb(m)
-    if t is None:
-        return None
-    path = os.path.join(TMP_DIR, f"{m.id}.thumb.jpg")
+    path = os.path.join(TMP_DIR, f"{holder[0].id}.thumb.jpg")
+
+    async def fetch():
+        cur = holder[0]
+        if not cur.document:
+            return None
+        t = pick_thumb(cur)
+        if t is None:
+            return None
+        return await client.download_media(cur, file=path, thumb=t)
+
     try:
-        saved = await with_retry(lambda: client.download_media(m, file=path, thumb=t),
-                                 f"thumbnail of message {m.id}")
+        saved = await with_retry(fetch, f"thumbnail of message {holder[0].id}", refresh=refresh)
     except MessageCopyError as e:
-        log(f"no thumbnail copied for message {m.id}: {e.reason} (the file itself is fine)", "WARN")
+        log(f"no thumbnail copied for message {holder[0].id}: {e.reason} (the file itself is fine)", "WARN")
         return None
     return saved if saved and os.path.exists(saved) else None
 
@@ -777,7 +783,7 @@ async def download_one(m):
     if not saved or not os.path.exists(saved):
         raise MessageCopyError("Telegram returned no media (removed or inaccessible)", counts=False)
     dt = max(time.monotonic() - t0, 1e-6)
-    thumb = await download_thumb(m)
+    thumb = await download_thumb(holder, refresh=refresh)
     log(f"⬇ downloaded  message {m.id} in {fmt_time(dt)} ({fmt_size(os.path.getsize(saved) / dt)}/s)"
         f"{' + thumbnail' if thumb else ''}")
     return saved, thumb
